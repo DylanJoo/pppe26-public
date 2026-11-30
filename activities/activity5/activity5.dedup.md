@@ -130,14 +130,28 @@ produces and one consumes, so the producer is much faster than its consumers:
 
 | | threads | time | peak memory |
 |---|---|---|---|
-| `serial` | 1 | | |
-| `part1_omp` | `OMP_NUM_THREADS=2` | | |
-| `part1_omp` | all cores | | |
-| `part1_cilk` | `CILK_NWORKERS=2` | | |
-| `part1_cilk` | all cores | | |
+| `serial` | 1 | 1.348 s | 42 MB |
+| `part1_omp` | `OMP_NUM_THREADS=2` | 0.675 s | 361 MB |
+| `part1_omp` | all cores (10) | 0.237 s | 192 MB |
+| `part1_cilk` | `CILK_NWORKERS=2` | 0.703 s | 51 MB |
+| `part1_cilk` | all cores (10) | 0.278 s | 80 MB |
+> Machine: Apple M4, 16 GB RAM, macOS 26.5.2.
 
 **1(c)** What hazard exists in this design? Consider the case when the
 producer is much faster than the consumers.
+
+===
+Unbounded memory growth: each file the producer reads becomes a new Item, and it stays
+in memory until a consumer hashes it.
+There is no limit on how many unhashed Items can exist.
+So, when the gap between the producer and the consumers is large enough, the Items pile up.
+
+`part1_omp` shows an example: with 2 threads, it peaks at 361 MB (about half of the 773 MB)
+held in memory at once (compared to serial's 42 MB).
+`cilk` looks fine because each worker runs the consumer right after the producer spawns it, but it
+doesn't have a limit that prevents Items from piling up.
+
+===
 
 ## Part 2 — many producers, many consumers, a bounded circular buffer
 
@@ -201,11 +215,20 @@ baseline, then measure:
 
 | | consumers | buffer | time | peak memory |
 |---|---|---|---|---|
-| `part2_omp` | 1 | 16 | | |
-| `part2_omp` | 4 | 16 | | |
-| `part2_omp` | 1 | 1000 | | |
+| `part2_omp` | 1 | 16 | 1.594 s | 126 MB |
+| `part2_omp` | 4 | 16 | 0.365 s | 143 MB |
+| `part2_omp` | 1 | 1000 | 1.280 s | 749 MB |
 
 **2(b)** How does this design address the hazard of Part 1?
+
+==
+To avoid piling up unhashed items in memory,
+this design adopts a fixed-size circular buffer to limit the number of items held.
+For example, `put` waits when the buffer is full. A producer that gets ahead has to stop
+reading until a consumer takes a file, so at most 16 items are in the buffer.
+Memory is bounded by the buffer size and the thread counts.
+
+==
 
 ## Part 3 — the deduplication index
 
@@ -260,19 +283,46 @@ second:
 
 | S \ threads | 1 | 2 | 4 | 8 |
 |---|---|---|---|---|
-| 1 | | | | |
-| 4 | | | | |
-| 8 | | | | |
-| 16 | | | | |
-| 32 | | | | |
+| 1 | 5.38 | 3.63 | 3.16 | 2.10 |
+| 4 | 4.26 | 6.10 | 7.09 | 5.40 |
+| 8 | 4.28 | 6.73 | 9.30 | 8.18 |
+| 16 | 4.20 | 6.98 | 10.34 | 10.63 |
+| 32 | 3.99 | 6.44 | 9.60 | 10.46 |
+
+Machine: Apple M4, 16 GB RAM, macOS 26.5.2.
 
 **3(c)** With S = 1, what happens to the insert rate as you add threads,
 and why?
+===
+Adding more threads decreases the insertion rate.
+With one lock, the insertions are serialized, and extra threads add
+extra overhead from passing the lock/unlock among different threads.
+Adding threads does not add parallel work because there is only one shard.
+
+===
 
 **3(d)** Why do more shards help, and why does the improvement level off?
+===
+More shards allow multiple threads to run in parallel: each shard has its own lock, so all
+the threads can insert.
+
+The improvement flattens because collisions might be rare, so adding more shards doesn't help.
+The waiting is already rare, and each insertion still takes resources (memory for the lookup), which
+becomes the bottleneck.
+
+===
 
 **3(e)** Why does protecting the shards with `#pragma omp critical` not
 meet the goal of parallel access to shards? What would happen at runtime?
+===
+`omp critical` does not meet the goal because it has only a single lock for the whole program.
+So, every thread waits for the same lock, and no parallel work is gained.
+
+The single-lock issue from 3(c) also happens, so the insertion rate might drop.
+The results of `critical` confirm this explanation.
+Adding more shards doesn't increase the insertion rate (e.g., S1/S16/S32 with 8 threads are: 2.1/2.1/1.7/1.8)
+
+===
 
 ## What to hand in
 

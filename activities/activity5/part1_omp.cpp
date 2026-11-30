@@ -12,6 +12,7 @@
 #include <deque>
 
 // TODO 1(a): include <omp.h>
+#include <omp.h>
 
 // The consumer: hash one file. Each call writes only its own Result, so
 // calls for different files share nothing.
@@ -30,6 +31,7 @@ static void producer(const std::string& dir, std::deque<Result>& results) {
         Item* item = new Item(read_file(entry.path()));
         results.emplace_back();
         Result* slot = &results.back();
+#pragma omp task firstprivate(item, slot)
         consume(item, slot);  // TODO 1(a): run this call as an OpenMP task
     }
     // TODO 1(a): nothing here, or a taskwait: your choice, but know which you need
@@ -45,6 +47,9 @@ int main(int argc, char** argv) {
 
     double t0 = now();
     // TODO 1(a): one thread runs the producer; the team runs its tasks
+    // NOTE: start as team. Only one single thread of the team runs producer
+#pragma omp parallel 
+#pragma omp single
     producer(argv[1], results);
     double t1 = now();
 

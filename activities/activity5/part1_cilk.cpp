@@ -12,6 +12,7 @@
 #include <deque>
 
 // TODO 1(b): include <cilk/cilk.h>
+#include <cilk/cilk.h>
 
 // The consumer: hash one file. Each call writes only its own Result, so
 // calls for different files share nothing.
@@ -30,8 +31,9 @@ static void producer(const std::string& dir, std::deque<Result>& results) {
         Item* item = new Item(read_file(entry.path()));
         results.emplace_back();
         Result* slot = &results.back();
-        consume(item, slot);  // TODO 1(b): spawn this call
+        cilk_spawn consume(item, slot);  // TODO 1(b): spawn this call
     }
+    cilk_sync;
     // TODO 1(b): wait for every consumer this producer spawned
 }
 

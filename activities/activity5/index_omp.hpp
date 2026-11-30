@@ -18,6 +18,7 @@
 #include "common.hpp"
 
 #include <unordered_map>
+#include <omp.h>
 
 struct DigestHash {
     size_t operator()(const Digest& d) const {
@@ -40,14 +41,21 @@ public:
     // return false: this upload is a duplicate.
     bool insert(const Digest& digest, uint64_t location) {
         Shard& s = shards_[shard_of(digest)];
-        return s.map.emplace(digest, location).second;
+        // return s.map.emplace(digest, location).second;
+        omp_set_lock(&s.lock);
+        bool has = s.map.emplace(digest, location).second;
+        omp_unset_lock(&s.lock);
+        return has;
     }
 
     // Where the copy of digest is stored, or -1 if it has never been seen.
     int64_t find(const Digest& digest) {
         Shard& s = shards_[shard_of(digest)];
+        omp_set_lock(&s.lock);
         auto it = s.map.find(digest);
-        return it == s.map.end() ? -1 : (int64_t)it->second;
+        int64_t result = (it == s.map.end()) ? -1 : (int64_t)it->second;
+        omp_unset_lock(&s.lock);
+        return result;
     }
 
     // Distinct digests in the index. Call it when no thread is inserting.
@@ -60,6 +68,9 @@ public:
 private:
     struct Shard {
         std::unordered_map<Digest, uint64_t, DigestHash> map;
+        omp_lock_t lock; // one lock per shard
+        Shard() { omp_init_lock(&lock);}
+        ~Shard() { omp_destroy_lock(&lock); }
     };
 
     size_t shard_of(const Digest& digest) const { return digest[0] % shards_.size(); }

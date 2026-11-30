@@ -16,6 +16,8 @@
 #include <cstdlib>
 
 // TODO 2(a): include <omp.h>
+#include <omp.h>
+#include <thread>
 
 // A bounded first-in, first-out buffer of files, stored in a circular array:
 // slots[head] is the oldest item, and the next put goes count slots after it.
@@ -24,35 +26,69 @@
 // once. put must wait while the buffer is full; take must wait while it is
 // empty and not yet closed.
 struct CircularBuffer {
-    explicit CircularBuffer(size_t capacity) : slots(capacity) {}
+    explicit CircularBuffer(size_t capacity) : slots(capacity) {
+        omp_init_lock(&lock);
+    }
+
+    ~CircularBuffer() {omp_destroy_lock(&lock); }
 
     // Add an item at the tail.
     void put(Item&& item) {
-        if (count == slots.size()) {
-            fprintf(stderr, "buffer full: the serial starter needs -b >= the number of files\n");
-            exit(1);
+        // if (count == slots.size()) {
+        //     fprintf(stderr, "buffer full: the serial starter needs -b >= the number of files\n");
+        //     exit(1);
+        // }
+        while (true) {
+            omp_set_lock(&lock);
+            if (count < slots.size()) {
+                slots[(head + count) % slots.size()] = std::move(item);
+                count++;
+                omp_unset_lock(&lock);
+                return;
+            }
+            omp_unset_lock(&lock);
+            std::this_thread::yield();
         }
-        slots[(head + count) % slots.size()] = std::move(item);
-        count++;
     }
 
     // Remove the item at the head. Returns false when there will never be
     // another item: the buffer is empty and closed.
     bool take(Item& item) {
-        if (count == 0) return false;
-        item = std::move(slots[head]);
-        head = (head + 1) % slots.size();
-        count--;
-        return true;
+        // if (count == 0) return false;
+        // item = std::move(slots[head]);
+        // head = (head + 1) % slots.size();
+        // count--;
+        // return true;
+        while (true) {
+            omp_set_lock(&lock);
+            if (count > 0) {
+                item = std::move(slots[head]);
+                head = (head + 1) % slots.size();
+                count--;
+                omp_unset_lock(&lock);
+                return true;
+            }
+            if (closed) {
+                omp_unset_lock(&lock);
+                return false;
+            }
+            omp_unset_lock(&lock);
+            std::this_thread::yield();
+        }
     }
 
     // No more items will be put. Call it once, after the last producer has
     // finished; consumers then drain what is left and stop.
-    void close() { closed = true; }
+    void close() { 
+        omp_set_lock(&lock);
+        closed = true; 
+        omp_unset_lock(&lock);
+    }
 
     std::vector<Item> slots;
     size_t head = 0, count = 0;
     bool closed = false;
+    omp_lock_t lock;
 };
 
 // The producer: walk dir recursively and put each file in the buffer.
@@ -92,9 +128,30 @@ int main(int argc, char** argv) {
     double t0 = now();
     // TODO 2(a): run every producer and every consumer at the same time, each on
     // its own thread, and close the buffer once every producer has finished
-    for (const auto& d : dirs) producer(d, buf);
-    buf.close();
-    for (int c = 0; c < consumers; c++) consumer(buf, out[c]);
+    // for (const auto& d : dirs) producer(d, buf);
+    // buf.close();
+    // for (int c = 0; c < consumers; c++) consumer(buf, out[c]);
+    int P = dirs.size();
+    int C = consumers;
+    int finished = 0;
+    omp_set_dynamic(0);
+
+#pragma omp parallel num_threads(P + C)
+    {
+        int id = omp_get_thread_num();
+        if (id < P) {
+            producer(dirs[id], buf);
+            // Last one out closes: count finished producers atomically, and
+            // only the producer whose increment reaches P calls close().
+            int mine;
+#pragma omp atomic capture
+            mine = ++finished;
+            if (mine == P) buf.close();
+        } else {
+            consumer(buf, out[id - P]);
+        }
+    }
+
     double t1 = now();
 
     std::vector<Result> all;
