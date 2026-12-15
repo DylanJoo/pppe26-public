@@ -1,8 +1,8 @@
-# PPPE Midterm 2: Practice (140 pts)
+# PPPE Final: Practice (140 pts)
 
-This practice exam is longer than the midterm and somewhat harder. It
-covers every idea on the midterm, in different problems, and several ideas
-from the activities that are not on the midterm.
+This practice exam is longer than the final and somewhat harder. It
+covers every idea on the final, in different problems, and several ideas
+from the activities that are not on the final.
 
 ## 1. The upload service (22 pts)
 
